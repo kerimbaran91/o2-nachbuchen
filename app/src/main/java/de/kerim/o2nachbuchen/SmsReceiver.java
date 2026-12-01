@@ -29,30 +29,67 @@ public class SmsReceiver extends BroadcastReceiver {
                     intent.getIntExtra("subscription", -1));
             Store.setLastSubId(context, subId);
 
-            Detector.Result r = Detector.classify(body);
-            String shortText = body.length() > 160 ? body.substring(0, 160) + "…" : body;
-
-            switch (r) {
-                case BOOK:
-                    Store.log(context, "INFO", "O2-SMS erkannt: " + shortText);
-                    if (Store.isEnabled(context)) {
-                        Booker.book(context, subId, true, "O2-Hinweis");
-                    } else {
-                        Store.log(context, "WARN", "Automatik ist ausgeschaltet – nicht nachgebucht");
-                    }
-                    break;
-                case CONFIRM:
-                    Store.log(context, "OK", "O2 bestätigt: " + shortText);
-                    break;
-                case FAIL:
-                    Store.log(context, "ERR", "O2 meldet Problem: " + shortText);
-                    Booker.notify(context, Booker.CH_WARN, 4, "O2 meldet ein Problem beim Nachbuchen", body);
-                    break;
-                default:
-                    Store.log(context, "INFO", "O2-SMS (keine Aktion): " + shortText);
-            }
+            handle(context, Detector.classify(body), body, subId);
+            Checker.schedule(context);
         } catch (Exception e) {
             Store.log(context, "ERR", "Fehler beim Lesen der SMS: " + e.getMessage());
         }
+    }
+
+    static void handle(Context context, Detector.Result r, String body, int subId) {
+        String shortText = body.length() > 160 ? body.substring(0, 160) + "…" : body;
+        Plan.State s = Volume.state(context);
+
+        switch (r) {
+            case WARN80: {
+                Store.log(context, "INFO", "O2-SMS (80 %): " + shortText);
+                // Erste 80-%-SMS im Zeitraum = O2 zählt jetzt 80 % des Inklusiv-Volumens -> Abgleich
+                if (s.booked == 0 && s.hasCounter()) {
+                    Volume.calibrate(context, 0.8 * s.inclGb * Plan.GB, "80-%-SMS");
+                    s = Volume.state(context);
+                }
+                Plan.Decision d = Plan.on80(s);
+                book(context, subId, d);
+                break;
+            }
+            case EMPTY100: {
+                Store.log(context, "INFO", "O2-SMS (aufgebraucht): " + shortText);
+                if (s.booked == 0 && s.hasCounter()) {
+                    Volume.calibrate(context, s.inclGb * Plan.GB, "100-%-SMS");
+                }
+                book(context, subId, Plan.on100(s));
+                break;
+            }
+            case CONFIRM:
+                Store.log(context, "OK", "O2 bestätigt: " + shortText);
+                break;
+            case FAIL: {
+                Store.log(context, "ERR", "O2 lehnt ab: " + shortText);
+                // Gehört die Ablehnung zu unserer letzten Buchung (letzte 15 Min.)? Dann nicht mitzählen.
+                long since = System.currentTimeMillis() - Store.lastAny(context);
+                if (since >= 0 && since < 15 * 60 * 1000L) {
+                    Store.undoSent(context);
+                    if (s.hasCounter()) Store.setFailUsage(context, s.usedAndroid);
+                    Store.log(context, "INFO", "Buchung nicht gezählt – nächster Versuch, wenn nötig, nach weiteren 150 MB");
+                } else {
+                    Booker.notify(context, Booker.CH_WARN, 4, "O2 meldet ein Problem beim Nachbuchen", body);
+                }
+                break;
+            }
+            default:
+                Store.log(context, "INFO", "O2-SMS (keine Aktion): " + shortText);
+        }
+    }
+
+    private static void book(Context context, int subId, Plan.Decision d) {
+        if (!d.book) {
+            Store.log(context, "INFO", d.reason);
+            return;
+        }
+        if (!Store.isEnabled(context)) {
+            Store.log(context, "WARN", d.reason + " – aber Automatik ist ausgeschaltet");
+            return;
+        }
+        Booker.book(context, subId, true, d.reason);
     }
 }

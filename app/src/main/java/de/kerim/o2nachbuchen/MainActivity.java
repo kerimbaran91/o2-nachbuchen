@@ -17,10 +17,13 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
+import android.text.InputType;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -49,6 +52,8 @@ public class MainActivity extends Activity {
 
     private LinearLayout root;
     private TextView statusTitle, statusSub, statMonth, statLast;
+    private TextView volRest, volDetail, volCalib, volCycle;
+    private ProgressBar volBar;
     private Switch autoSwitch;
     private LinearLayout setupBox, logBox;
     private boolean smsAskedOnce = false;
@@ -69,6 +74,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Store.p(this).registerOnSharedPreferenceChangeListener(prefListener);
+        Checker.check(this, "App geöffnet");
         refresh();
     }
 
@@ -100,7 +106,7 @@ public class MainActivity extends Activity {
         ht.setOrientation(LinearLayout.VERTICAL);
         ht.setPadding(dp(12), 0, 0, 0);
         ht.addView(text("O2 Nachbuchen", 22, TEXT, true));
-        ht.addView(text("Version " + version() + " · bucht bei 80 % automatisch 1 GB nach", 13, SUB, false));
+        ht.addView(text("Version " + version() + " · bucht 1 GB nach, kurz bevor es leer ist", 13, SUB, false));
         head.addView(ht);
         root.addView(head);
 
@@ -129,6 +135,44 @@ public class MainActivity extends Activity {
         swRow.addView(autoSwitch);
         status.addView(swRow);
         root.addView(status);
+
+        // Datenvolumen
+        LinearLayout vol = card();
+        vol.addView(text("Datenvolumen", 16, TEXT, true));
+        volCycle = text("", 13, SUB, false);
+        vol.addView(volCycle);
+        volRest = text("", 26, TEXT, true);
+        volRest.setPadding(0, dp(10), 0, 0);
+        vol.addView(volRest);
+        volBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        volBar.setMax(1000);
+        volBar.setProgressTintList(ColorStateList.valueOf(BLUE));
+        volBar.setProgressBackgroundTintList(ColorStateList.valueOf(LINE));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+        blp.topMargin = dp(6);
+        blp.bottomMargin = dp(6);
+        vol.addView(volBar, blp);
+        volDetail = text("", 14, SUB, false);
+        vol.addView(volDetail);
+        volCalib = text("", 12, SUB, false);
+        volCalib.setPadding(0, dp(6), 0, 0);
+        vol.addView(volCalib);
+        LinearLayout vb = new LinearLayout(this);
+        vb.setPadding(0, dp(12), 0, 0);
+        Button o2btn = button("O2-Wert eintragen", LINE, TEXT);
+        o2btn.setTextSize(14);
+        o2btn.setOnClickListener(v -> askO2Value());
+        Button setBtn = button("Tarif-Daten", LINE, TEXT);
+        setBtn.setTextSize(14);
+        setBtn.setOnClickListener(v -> askTariff());
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(44), 1);
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(44), 1);
+        b2.leftMargin = dp(10);
+        vb.addView(o2btn, b1);
+        vb.addView(setBtn, b2);
+        vol.addView(vb);
+        root.addView(vol);
 
         // Einrichtung
         LinearLayout setup = card();
@@ -207,7 +251,9 @@ public class MainActivity extends Activity {
         } else {
             statusTitle.setText("● Aktiv");
             statusTitle.setTextColor(GREEN);
-            statusSub.setText("Sobald O2 die 80-%-SMS schickt, wird automatisch 1 GB nachgebucht. Du musst nichts tun.");
+            statusSub.setText(Volume.hasAccess(this)
+                    ? "Kurz bevor das Volumen leer ist (unter 1 GB laut Zähler + O2-SMS, oder unter 0,3 GB im Notfall), wird automatisch 1 GB nachgebucht. Du musst nichts tun."
+                    : "Ohne Nutzungsdatenzugriff bucht die App nur auf O2-SMS hin. Für die Zähler-Prüfung bitte unten erlauben.");
         }
 
         // Einrichtungs-Zeilen
@@ -221,12 +267,40 @@ public class MainActivity extends Activity {
         setupBox.addView(setupRow("Akku: Nicht eingeschränkt", battery,
                 battery ? "Eingestellt" : "Sonst kann Samsung die App im Hintergrund stoppen",
                 "Einstellen", v -> askBattery()));
+        boolean usage = Volume.hasAccess(this);
+        setupBox.addView(setupRow("Nutzungsdatenzugriff", usage,
+                usage ? "Erlaubt – App liest den Android-Datenzähler" : "Damit die App den Datenzähler lesen kann",
+                "Erlauben", v -> askUsage()));
         setupBox.addView(setupRow("Nie automatisch pausieren", noPause,
                 noPause ? "Eingestellt" : "Sonst entzieht Android nach Monaten ohne Öffnen die Berechtigungen",
                 "Einstellen", v -> askNoPause()));
 
         // Statistik
-        statMonth.setText("Diesen Monat nachgebucht: " + Store.sentThisMonth(this) + " × 1 GB");
+        statMonth.setText("Nachgebucht in diesem Zeitraum: " + Store.bookedThisCycle(this) + " × 1 GB");
+
+        // Datenvolumen
+        Plan.State vs = Volume.state(this);
+        volCycle.setText("Zeitraum " + Store.cycle(this).label() + " · Inklusiv " + vs.inclGb + " GB");
+        if (!vs.hasCounter()) {
+            volRest.setText("—");
+            volRest.setTextColor(SUB);
+            volBar.setProgress(0);
+            volDetail.setText("Zähler nicht verfügbar – bitte „Nutzungsdatenzugriff“ erlauben.");
+            volCalib.setText("");
+        } else {
+            double rest = vs.remaining();
+            volRest.setText("Rest ca. " + Plan.gb(Math.max(0, rest)));
+            volRest.setTextColor(rest < Plan.LIMIT_80 ? ORANGE : TEXT);
+            double allow = vs.allowance();
+            volBar.setProgress((int) Math.max(0, Math.min(1000, vs.usedO2() / allow * 1000)));
+            volDetail.setText("Verbraucht laut O2-Rechnung ca. " + Plan.gb(vs.usedO2()) + " von "
+                    + Plan.gb(allow).replace(",00", "") + "\n(Handy-Zähler: " + Plan.gb(vs.usedAndroid)
+                    + (vs.booked > 0 ? ", davon " + vs.booked + " GB nachgebucht" : "") + ")");
+            String info = Store.factorInfo(this);
+            volCalib.setText(info.isEmpty()
+                    ? "Noch kein Abgleich mit O2 – Handy zählt meist etwas mehr. Tipp: „O2-Wert eintragen“."
+                    : String.format(Locale.GERMANY, "Abgleich: Faktor %.3f (%s)", Store.factor(this), info));
+        }
         long last = Store.lastOk(this);
         statLast.setText("Letzte Buchung: " + (last > 0 ? fmt(last) : "noch keine"));
 
@@ -323,6 +397,102 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
+    }
+
+    private void askUsage() {
+        new AlertDialog.Builder(this)
+                .setTitle("Nutzungsdatenzugriff")
+                .setMessage("Gleich öffnet sich die Liste „Nutzungsdatenzugriff“.\n\n"
+                        + "Dort „O2 Nachbuchen“ antippen und den Schalter einschalten.\n\n"
+                        + "Die App liest damit nur, wie viele mobile Daten verbraucht wurden – keine Inhalte.")
+                .setPositiveButton("Öffnen", (d, w) -> {
+                    try {
+                        Intent i = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
+                        i.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                    } catch (Exception e) {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+                        } catch (Exception ignored) { }
+                    }
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    private void askO2Value() {
+        if (!Volume.hasAccess(this)) { askUsage(); return; }
+        EditText in = new EditText(this);
+        in.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        in.setHint("z. B. 21,2");
+        in.setTextColor(TEXT);
+        in.setHintTextColor(SUB);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(in, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle("Verbrauch laut Mein O2")
+                .setMessage("Öffne die Mein-O2-App → Gesamtverbrauch und trage die Zahl „Insgesamt verbraucht“ in GB ein.\n\n"
+                        + "Am genauesten nach einer Nacht im WLAN, wenn O2 nachgezogen hat.")
+                .setView(box)
+                .setPositiveButton("Übernehmen", (d, w) -> {
+                    double gb = parse(in.getText().toString());
+                    if (gb <= 0) { toast("Bitte eine Zahl eingeben, z. B. 21,2"); return; }
+                    boolean ok = Volume.calibrate(this, gb * Plan.GB, "von Hand");
+                    toast(ok ? "Abgleich übernommen" : "Wert passt nicht zum Handy-Zähler – bitte prüfen");
+                    Checker.schedule(this);
+                    refresh();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    private void askTariff() {
+        EditText incl = new EditText(this);
+        incl.setInputType(InputType.TYPE_CLASS_NUMBER);
+        incl.setText(String.valueOf(Store.inclGb(this)));
+        incl.setTextColor(TEXT);
+        EditText day = new EditText(this);
+        day.setInputType(InputType.TYPE_CLASS_NUMBER);
+        day.setText(String.valueOf(Store.cycleDay(this)));
+        day.setTextColor(TEXT);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(text("Inklusiv-Volumen (GB)", 13, SUB, false));
+        box.addView(incl);
+        TextView l2 = text("Neuer Zeitraum beginnt am (Tag im Monat)", 13, SUB, false);
+        l2.setPadding(0, dp(10), 0, 0);
+        box.addView(l2);
+        box.addView(day);
+        new AlertDialog.Builder(this)
+                .setTitle("Tarif-Daten")
+                .setView(box)
+                .setPositiveButton("Speichern", (d, w) -> {
+                    int g = (int) parse(incl.getText().toString());
+                    int t = (int) parse(day.getText().toString());
+                    if (g < 1 || g > 1000 || t < 1 || t > 31) { toast("Bitte gültige Werte eingeben"); return; }
+                    Store.setInclGb(this, g);
+                    Store.setCycleDay(this, t);
+                    Store.log(this, "INFO", "Tarif-Daten: " + g + " GB, Zeitraum ab dem " + t + ".");
+                    Checker.schedule(this);
+                    refresh();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    private static double parse(String s) {
+        try {
+            return Double.parseDouble(s.trim().replace(',', '.'));
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private void toast(String m) {
+        Toast.makeText(this, m, Toast.LENGTH_LONG).show();
     }
 
     private void openAppInfo() {

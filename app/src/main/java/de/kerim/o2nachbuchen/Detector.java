@@ -7,7 +7,8 @@ public final class Detector {
 
     public static final String NUMBER = "80112";
 
-    public enum Result { BOOK, CONFIRM, FAIL, OTHER }
+    /** WARN80 = 80-%-Hinweis, EMPTY100 = aufgebraucht, CONFIRM = Buchung bestätigt, FAIL = O2 lehnt ab. */
+    public enum Result { WARN80, EMPTY100, CONFIRM, FAIL, OTHER }
 
     private Detector() {}
 
@@ -38,14 +39,16 @@ public final class Detector {
         boolean confirm = has(t, "erfolgreich", "wurde gebucht", "wurden gebucht", "ist gebucht",
                 "hinzugebucht", "aufgebucht", "freigeschaltet");
 
-        // 80 %- oder 100 %-Hinweis -> nachbuchen
-        if (usedUp && (volumeWord || replyHint)) return Result.BOOK;
+        boolean eighty = has(t, "80 %", "80%", "80 prozent");
+
+        // 80 %- oder 100 %-Hinweis
+        if (usedUp && (volumeWord || replyHint)) return eighty ? Result.WARN80 : Result.EMPTY100;
 
         // Bestätigung einer Buchung -> nur protokollieren
         if (confirm) return Result.CONFIRM;
 
-        // Aufforderung "antworte mit WEITER" ohne Prozentangabe -> nachbuchen
-        if (replyHint && volumeWord) return Result.BOOK;
+        // Aufforderung "antworte mit WEITER" ohne Prozentangabe -> wie 80 % behandeln (Zähler entscheidet)
+        if (replyHint && volumeWord) return Result.WARN80;
 
         return Result.OTHER;
     }

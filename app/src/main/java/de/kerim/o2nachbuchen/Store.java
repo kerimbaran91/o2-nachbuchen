@@ -23,10 +23,19 @@ public final class Store {
     static final String K_LAST_SUB = "last_sub_id";
     static final String K_DAY = "day_key";
     static final String K_DAY_COUNT = "day_count";
-    static final String K_MONTH = "month_key";
-    static final String K_MONTH_COUNT = "month_count";
     static final String K_LAST_OK = "last_ok_ms";
     static final String K_LOG = "log";
+
+    // ab v1.3: Abrechnungszeitraum statt Kalendermonat
+    static final String K_CYCLE = "cycle_key";
+    static final String K_CYCLE_COUNT = "cycle_count";
+    static final String K_INCL = "incl_gb";
+    static final String K_CYCLE_DAY = "cycle_day";
+    static final String K_FACTOR = "o2_factor";
+    static final String K_FACTOR_INFO = "o2_factor_info";
+    static final String K_FAIL_USAGE = "fail_usage";
+    static final String K_FAIL_CYCLE = "fail_cycle";
+    static final String K_LAST_CHECK = "last_check_ms";
 
     private static final int MAX_LOG = 100;
 
@@ -45,6 +54,8 @@ public final class Store {
         return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    // ------------------------------------------------------------ Grundeinstellungen
+
     public static boolean isEnabled(Context c) { return p(c).getBoolean(K_ENABLED, true); }
     public static void setEnabled(Context c, boolean on) { p(c).edit().putBoolean(K_ENABLED, on).apply(); }
 
@@ -57,10 +68,21 @@ public final class Store {
         if (sub >= 0) p(c).edit().putInt(K_LAST_SUB, sub).apply();
     }
 
-    static String dayKey(long t) { return new SimpleDateFormat("yyyyMMdd", Locale.GERMANY).format(new Date(t)); }
-    static String monthKey(long t) { return new SimpleDateFormat("yyyyMM", Locale.GERMANY).format(new Date(t)); }
+    /** Inklusiv-Volumen in GB (Standard 50). */
+    public static int inclGb(Context c) { return p(c).getInt(K_INCL, 50); }
+    public static void setInclGb(Context c, int gb) { p(c).edit().putInt(K_INCL, gb).commit(); }
 
-    /** Anzahl automatischer + manueller Sendeversuche heute (für die Tagesgrenze). */
+    /** Stichtag des Abrechnungszeitraums (Standard 17.). */
+    public static int cycleDay(Context c) { return p(c).getInt(K_CYCLE_DAY, 17); }
+    public static void setCycleDay(Context c, int d) { p(c).edit().putInt(K_CYCLE_DAY, d).commit(); }
+
+    public static Cycle cycle(Context c) { return Cycle.of(System.currentTimeMillis(), cycleDay(c)); }
+
+    // ------------------------------------------------------------ Tagesgrenze
+
+    static String dayKey(long t) { return new SimpleDateFormat("yyyyMMdd", Locale.GERMANY).format(new Date(t)); }
+
+    /** Anzahl Sendeversuche heute (für die Tagesgrenze). */
     public static synchronized int attemptsToday(Context c) {
         SharedPreferences sp = p(c);
         String today = dayKey(System.currentTimeMillis());
@@ -82,20 +104,55 @@ public final class Store {
         e.commit();
     }
 
-    /** Erfolgreich verschickte WEITER-SMS zählen. */
+    // ------------------------------------------------------------ Nachbuchungen im Zeitraum
+
+    /** Erfolgreich verschickte WEITER-SMS im aktuellen Abrechnungszeitraum zählen. */
     public static synchronized void markSent(Context c) {
         SharedPreferences sp = p(c);
-        long now = System.currentTimeMillis();
-        String m = monthKey(now);
-        int month = m.equals(sp.getString(K_MONTH, "")) ? sp.getInt(K_MONTH_COUNT, 0) : 0;
-        sp.edit().putString(K_MONTH, m).putInt(K_MONTH_COUNT, month + 1).putLong(K_LAST_OK, now).commit();
+        String k = cycle(c).key();
+        int n = k.equals(sp.getString(K_CYCLE, "")) ? sp.getInt(K_CYCLE_COUNT, 0) : 0;
+        sp.edit().putString(K_CYCLE, k).putInt(K_CYCLE_COUNT, n + 1)
+                .putLong(K_LAST_OK, System.currentTimeMillis()).commit();
     }
 
-    public static synchronized int sentThisMonth(Context c) {
+    /** O2 hat eine Buchung abgelehnt -> wieder abziehen. */
+    public static synchronized void undoSent(Context c) {
         SharedPreferences sp = p(c);
-        if (!monthKey(System.currentTimeMillis()).equals(sp.getString(K_MONTH, ""))) return 0;
-        return sp.getInt(K_MONTH_COUNT, 0);
+        String k = cycle(c).key();
+        int n = k.equals(sp.getString(K_CYCLE, "")) ? sp.getInt(K_CYCLE_COUNT, 0) : 0;
+        if (n > 0) sp.edit().putString(K_CYCLE, k).putInt(K_CYCLE_COUNT, n - 1).commit();
     }
+
+    /** Anzahl Nachbuchungen (je 1 GB) im aktuellen Abrechnungszeitraum. */
+    public static synchronized int bookedThisCycle(Context c) {
+        SharedPreferences sp = p(c);
+        if (!cycle(c).key().equals(sp.getString(K_CYCLE, ""))) return 0;
+        return sp.getInt(K_CYCLE_COUNT, 0);
+    }
+
+    // ------------------------------------------------------------ Abgleich mit O2
+
+    /** Umrechnung Android-Zähler -> O2-Zählung (1.0 = noch kein Abgleich). */
+    public static float factor(Context c) { return p(c).getFloat(K_FACTOR, 1.0f); }
+    public static String factorInfo(Context c) { return p(c).getString(K_FACTOR_INFO, ""); }
+    public static void setFactor(Context c, float f, String info) {
+        p(c).edit().putFloat(K_FACTOR, f).putString(K_FACTOR_INFO, info).commit();
+    }
+
+    /** Android-Verbrauch (Bytes), bei dem O2 zuletzt abgelehnt hat – nur im aktuellen Zeitraum gültig. */
+    public static long failUsage(Context c) {
+        SharedPreferences sp = p(c);
+        if (!cycle(c).key().equals(sp.getString(K_FAIL_CYCLE, ""))) return -1;
+        return sp.getLong(K_FAIL_USAGE, -1);
+    }
+    public static void setFailUsage(Context c, long bytes) {
+        p(c).edit().putLong(K_FAIL_USAGE, bytes).putString(K_FAIL_CYCLE, cycle(c).key()).commit();
+    }
+
+    public static long lastCheck(Context c) { return p(c).getLong(K_LAST_CHECK, 0); }
+    public static void setLastCheck(Context c) { p(c).edit().putLong(K_LAST_CHECK, System.currentTimeMillis()).apply(); }
+
+    // ------------------------------------------------------------ Protokoll
 
     public static synchronized void log(Context c, String type, String text) {
         try {

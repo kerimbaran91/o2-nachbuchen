@@ -17,10 +17,11 @@ public class SentReceiver extends BroadcastReceiver {
 
         if (code == Activity.RESULT_OK) {
             Store.markSent(context);
+            Checker.schedule(context);
             Store.log(context, "OK", "1 GB angefordert – SMS erfolgreich verschickt");
             Booker.notify(context, Booker.CH_BOOK, 1, "1 GB nachgebucht",
                     "„WEITER“ wurde an 80112 geschickt. Diesen Monat: "
-                            + Store.sentThisMonth(context) + "× nachgebucht.");
+                            + Store.bookedThisCycle(context) + "× nachgebucht (seit " + Store.cycle(context).label().split(" ")[0] + ").");
             return;
         }
 
