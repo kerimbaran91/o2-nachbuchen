@@ -31,8 +31,6 @@ public final class Store {
     static final String K_CYCLE_COUNT = "cycle_count";
     static final String K_INCL = "incl_gb";
     static final String K_CYCLE_DAY = "cycle_day";
-    static final String K_FACTOR = "o2_factor";
-    static final String K_FACTOR_INFO = "o2_factor_info";
     static final String K_FAIL_USAGE = "fail_usage";
     static final String K_FAIL_CYCLE = "fail_cycle";
     static final String K_LAST_CHECK = "last_check_ms";
@@ -130,13 +128,39 @@ public final class Store {
         return sp.getInt(K_CYCLE_COUNT, 0);
     }
 
-    // ------------------------------------------------------------ Abgleich mit O2
+    // ------------------------------------------------------------ Startwert (Abgleich mit O2)
 
-    /** Umrechnung Android-Zähler -> O2-Zählung (1.0 = noch kein Abgleich). */
-    public static float factor(Context c) { return p(c).getFloat(K_FACTOR, 1.0f); }
-    public static String factorInfo(Context c) { return p(c).getString(K_FACTOR_INFO, ""); }
-    public static void setFactor(Context c, float f, String info) {
-        p(c).edit().putFloat(K_FACTOR, f).putString(K_FACTOR_INFO, info).commit();
+    static final String K_BASE_CYCLE = "base_cycle";
+    static final String K_BASE_ANDROID = "base_android";
+    static final String K_BASE_O2 = "base_o2";
+    static final String K_BASE_INFO = "base_info";
+    static final String K_TRACK_FROM = "track_from_ms";
+
+    /** Handy-Zähler (Rohwert, Bytes) beim letzten Abgleich – -1, wenn im aktuellen Zeitraum keiner da ist. */
+    public static long baseAndroid(Context c) {
+        SharedPreferences sp = p(c);
+        if (!cycle(c).key().equals(sp.getString(K_BASE_CYCLE, ""))) return -1;
+        return sp.getLong(K_BASE_ANDROID, -1);
+    }
+    /** O2-Verbrauch (Bytes) beim letzten Abgleich. */
+    public static long baseO2(Context c) { return p(c).getLong(K_BASE_O2, 0); }
+    public static String baseInfo(Context c) {
+        return baseAndroid(c) >= 0 ? p(c).getString(K_BASE_INFO, "") : "";
+    }
+    public static void setBase(Context c, long android, long o2, String info) {
+        p(c).edit().putString(K_BASE_CYCLE, cycle(c).key()).putLong(K_BASE_ANDROID, android)
+                .putLong(K_BASE_O2, o2).putString(K_BASE_INFO, info).commit();
+    }
+
+    /** Ab wann die App den Zähler selbst beobachtet (erster Start von v1.4). */
+    public static long trackFrom(Context c) {
+        SharedPreferences sp = p(c);
+        long t = sp.getLong(K_TRACK_FROM, 0);
+        if (t == 0) {
+            t = System.currentTimeMillis();
+            sp.edit().putLong(K_TRACK_FROM, t).commit();
+        }
+        return t;
     }
 
     /** Android-Verbrauch (Bytes), bei dem O2 zuletzt abgelehnt hat – nur im aktuellen Zeitraum gültig. */

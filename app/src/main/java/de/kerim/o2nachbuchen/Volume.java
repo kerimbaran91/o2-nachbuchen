@@ -57,27 +57,31 @@ public final class Volume {
     public static Plan.State state(Context c) {
         Cycle cy = Store.cycle(c);
         long used = mobileBytes(c, cy.start, System.currentTimeMillis() + 60_000L);
+        boolean trusted = cy.start >= Store.trackFrom(c);
         return new Plan.State(Store.inclGb(c), Store.bookedThisCycle(c), used,
-                Store.factor(c), Store.failUsage(c));
+                Store.baseAndroid(c), Store.baseO2(c), trusted, Store.failUsage(c));
     }
 
     /**
-     * Abgleich mit einem bekannten O2-Wert (in Bytes).
-     * @return true, wenn der Abgleich übernommen wurde.
+     * Neuer Startwert: O2 zählt jetzt {@code o2Bytes}.
+     * @return true, wenn übernommen.
      */
-    public static boolean calibrate(Context c, double o2Bytes, String source) {
+    public static boolean setBaseline(Context c, double o2Bytes, String source) {
         Cycle cy = Store.cycle(c);
         long used = mobileBytes(c, cy.start, System.currentTimeMillis() + 60_000L);
-        float f = Plan.calibrate(o2Bytes, used);
-        if (f < 0) {
-            Store.log(c, "WARN", "Abgleich (" + source + ") nicht übernommen – Werte unplausibel (O2 "
-                    + Plan.gb(o2Bytes) + ", Handy " + (used < 0 ? "?" : Plan.gb(used)) + ")");
+        if (used < 0) {
+            Store.log(c, "WARN", "Startwert (" + source + ") nicht gesetzt – kein Zähler-Zugriff");
             return false;
         }
-        String info = source + ": O2 " + Plan.gb(o2Bytes) + " = Handy " + Plan.gb(used);
-        Store.setFactor(c, f, info);
-        Store.log(c, "OK", "Abgleich mit O2 (" + source + "): Handy " + Plan.gb(used) + " → O2 "
-                + Plan.gb(o2Bytes) + String.format(java.util.Locale.GERMANY, " (Faktor %.3f)", f));
+        if (!Plan.plausibleO2(o2Bytes, Store.inclGb(c), Store.bookedThisCycle(c))) {
+            Store.log(c, "WARN", "Startwert (" + source + ") nicht übernommen – Wert unplausibel: " + Plan.gb(o2Bytes));
+            return false;
+        }
+        String when = new java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY)
+                .format(new java.util.Date());
+        Store.setBase(c, used, (long) o2Bytes, "O2 " + Plan.gb(o2Bytes) + " am " + when + ", " + source);
+        Store.log(c, "OK", "Startwert gesetzt (" + source + "): O2 zählt " + Plan.gb(o2Bytes)
+                + " – ab jetzt wird nur noch dazugezählt");
         return true;
     }
 }

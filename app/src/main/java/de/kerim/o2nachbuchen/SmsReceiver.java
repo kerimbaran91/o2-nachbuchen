@@ -43,9 +43,9 @@ public class SmsReceiver extends BroadcastReceiver {
         switch (r) {
             case WARN80: {
                 Store.log(context, "INFO", "O2-SMS (80 %): " + shortText);
-                // Erste 80-%-SMS im Zeitraum = O2 zählt jetzt 80 % des Inklusiv-Volumens -> Abgleich
+                // Erste 80-%-SMS im Zeitraum = O2 zählt jetzt 80 % des Inklusiv-Volumens -> Startwert
                 if (s.booked == 0 && s.hasCounter()) {
-                    Volume.calibrate(context, 0.8 * s.inclGb * Plan.GB, "80-%-SMS");
+                    Volume.setBaseline(context, 0.8 * s.inclGb * Plan.GB, "80-%-SMS");
                     s = Volume.state(context);
                 }
                 Plan.Decision d = Plan.on80(s);
@@ -55,7 +55,7 @@ public class SmsReceiver extends BroadcastReceiver {
             case EMPTY100: {
                 Store.log(context, "INFO", "O2-SMS (aufgebraucht): " + shortText);
                 if (s.booked == 0 && s.hasCounter()) {
-                    Volume.calibrate(context, s.inclGb * Plan.GB, "100-%-SMS");
+                    Volume.setBaseline(context, s.inclGb * Plan.GB, "100-%-SMS");
                 }
                 book(context, subId, Plan.on100(s));
                 break;

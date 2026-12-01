@@ -287,19 +287,29 @@ public class MainActivity extends Activity {
             volBar.setProgress(0);
             volDetail.setText("Zähler nicht verfügbar – bitte „Nutzungsdatenzugriff“ erlauben.");
             volCalib.setText("");
+        } else if (!vs.reliable()) {
+            volRest.setText("Rest: noch unbekannt");
+            volRest.setTextColor(ORANGE);
+            volBar.setProgress(0);
+            volDetail.setText("Der Handy-Zähler enthält in diesem Zeitraum auch Daten anderer SIM-Karten ("
+                    + Plan.gb(vs.usedAndroid) + " gesamt). Bitte einmal den Wert aus Mein O2 eintragen.");
+            volCalib.setText("Bis dahin bucht die App nur auf O2-SMS hin. Ab "
+                    + new SimpleDateFormat("dd.MM.", Locale.GERMANY).format(new Date(Store.cycle(this).end))
+                    + " zählt die App von Anfang an selbst mit – dann ist kein Eintragen mehr nötig.");
         } else {
             double rest = vs.remaining();
             volRest.setText("Rest ca. " + Plan.gb(Math.max(0, rest)));
             volRest.setTextColor(rest < Plan.LIMIT_80 ? ORANGE : TEXT);
             double allow = vs.allowance();
             volBar.setProgress((int) Math.max(0, Math.min(1000, vs.usedO2() / allow * 1000)));
-            volDetail.setText("Verbraucht laut O2-Rechnung ca. " + Plan.gb(vs.usedO2()) + " von "
-                    + Plan.gb(allow).replace(",00", "") + "\n(Handy-Zähler: " + Plan.gb(vs.usedAndroid)
-                    + (vs.booked > 0 ? ", davon " + vs.booked + " GB nachgebucht" : "") + ")");
-            String info = Store.factorInfo(this);
+            volDetail.setText("Verbraucht ca. " + Plan.gb(vs.usedO2()) + " von "
+                    + Plan.gb(allow).replace(",00", "")
+                    + (vs.booked > 0 ? " (inkl. " + vs.booked + " GB nachgebucht)" : "")
+                    + "\nGerechnet in O2-Gigabyte (1 GB = 1024 MB)");
+            String info = Store.baseInfo(this);
             volCalib.setText(info.isEmpty()
-                    ? "Noch kein Abgleich mit O2 – Handy zählt meist etwas mehr. Tipp: „O2-Wert eintragen“."
-                    : String.format(Locale.GERMANY, "Abgleich: Faktor %.3f (%s)", Store.factor(this), info));
+                    ? "Zähler läuft seit Beginn des Zeitraums – kein Startwert nötig. Feinabgleich jederzeit mit „O2-Wert eintragen“."
+                    : "Startwert: " + info);
         }
         long last = Store.lastOk(this);
         statLast.setText("Letzte Buchung: " + (last > 0 ? fmt(last) : "noch keine"));
@@ -439,8 +449,8 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Übernehmen", (d, w) -> {
                     double gb = parse(in.getText().toString());
                     if (gb <= 0) { toast("Bitte eine Zahl eingeben, z. B. 21,2"); return; }
-                    boolean ok = Volume.calibrate(this, gb * Plan.GB, "von Hand");
-                    toast(ok ? "Abgleich übernommen" : "Wert passt nicht zum Handy-Zähler – bitte prüfen");
+                    boolean ok = Volume.setBaseline(this, gb * Plan.GB, "von Hand");
+                    toast(ok ? "Startwert übernommen" : "Wert unplausibel – bitte prüfen");
                     Checker.schedule(this);
                     refresh();
                 })
