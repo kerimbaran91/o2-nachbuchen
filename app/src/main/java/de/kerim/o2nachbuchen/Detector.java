@@ -12,12 +12,28 @@ public final class Detector {
 
     private Detector() {}
 
-    /** Absender ist die O2-Kurzwahl 80112 (auch mit Vorwahl o. ä.). */
+    /** Weitere O2-Kurzwahlen, von denen laut Kunden 80-/100-%-Hinweise kommen können. */
+    static final String[] OTHER_NUMBERS = {"80114", "67777"};
+
+    /** Absender ist die Haupt-Kurzwahl 80112 (auch mit Ländervorwahl). Nur sie gilt als verlässlich. */
+    public static boolean isMain(String address) {
+        return shortCode(address, NUMBER);
+    }
+
+    /** Absender ist irgendeine O2-Info-Kurzwahl: 80112, 80114, 67777 oder „o2info“. */
     public static boolean isO2(String address) {
         if (address == null) return false;
+        if (isMain(address)) return true;
+        for (String n : OTHER_NUMBERS) if (shortCode(address, n)) return true;
+        String a = address.replace(" ", "").toLowerCase(Locale.GERMAN);
+        return a.equals("o2info") || a.equals("o2-info");
+    }
+
+    private static boolean shortCode(String address, String code) {
+        if (address == null) return false;
         String digits = address.replaceAll("[^0-9]", "");
-        // nur die echte Kurzwahl 80112 (ggf. mit deutscher Ländervorwahl), keine normalen Handynummern
-        return digits.equals(NUMBER) || digits.equals("49" + NUMBER) || digits.equals("0049" + NUMBER);
+        // nur die echte Kurzwahl (ggf. mit deutscher Ländervorwahl), keine normalen Handynummern
+        return digits.equals(code) || digits.equals("49" + code) || digits.equals("0049" + code);
     }
 
     public static Result classify(String body) {

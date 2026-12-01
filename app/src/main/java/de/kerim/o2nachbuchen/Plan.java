@@ -91,6 +91,11 @@ public final class Plan {
         return new Decision(true, "Notfall: keine O2-SMS, laut Zähler nur noch " + gb(r) + " übrig");
     }
 
+    /** SMS-Wert nur übernehmen, wenn er höher ist als die eigene (verlässliche) Rechnung. */
+    public static boolean keepOwnValue(State s, double smsO2Bytes) {
+        return s.reliable() && s.usedO2() >= smsO2Bytes;
+    }
+
     /** Ist ein eingetragener O2-Wert plausibel? */
     public static boolean plausibleO2(double o2Bytes, int inclGb, int booked) {
         return o2Bytes >= 0 && o2Bytes <= (inclGb + booked + 5) * GB;
